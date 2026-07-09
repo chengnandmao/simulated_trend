@@ -77,22 +77,79 @@ def parse_csv_data(uploaded_file):
         return None, f"解析失败: {str(e)}"
 
 def try_fetch_ticker(ticker):
-    """Fetch ticker data with retry logic. Returns DataFrame or None."""
+    """Fetch historical price data from multiple sources."""
+    import time
+    ticker = ticker.strip().upper()
+
+    # Detect Chinese A-shares
+    is_china = ticker.endswith(".SS") or ticker.endswith(".SZ")
+    if len(ticker) <= 4 and not ticker.endswith(".SS") and not ticker.endswith(".SZ"):
+        is_china = False
+
+    if is_china:
+        result = _fetch_eastmoney(ticker)
+        if result is not None:
+            return result
+    else:
+        result = _fetch_yfinance(ticker)
+        if result is not None:
+            return result
+        result = _fetch_eastmoney(ticker)
+        if result is not None:
+            return result
+    return None
+
+
+def _fetch_eastmoney(ticker):
+    """Fetch from EastMoney API for Chinese A-shares."""
+    import requests as req
+    import time
+    code = ticker.replace(".SS","").replace(".SZ","").replace(".SH","").replace(".sz","").replace(".ss","").strip()
+    if code.startswith("6") or code.startswith("9"):
+        secid = "1." + code
+    elif code.startswith("8") or code.startswith("4"):
+        secid = "2." + code
+    else:
+        secid = "0." + code
+    for attempt in range(3):
+        try:
+            url = "http://push2his.eastmoney.com/api/qt/stock/kline/get"
+            params = {"secid": secid, "fields1": "f1,f2,f3,f4,f5,f6",
+                      "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                      "klt": "101", "fqt": "1", "end": "20500101", "lmt": "5000"}
+            r = req.get(url, params=params, timeout=15)
+            data = r.json()
+            if data and "data" in data and data["data"] and "klines" in data["data"]:
+                klines = data["data"]["klines"]
+                records = []
+                for line in klines:
+                    parts = line.split(",")
+                    records.append({"Date": parts[0], "Close": float(parts[2])})
+                if len(records) >= 10:
+                    df = pd.DataFrame(records)
+                    df["Date"] = pd.to_datetime(df["Date"])
+                    return df
+        except:
+            time.sleep(3)
+    return None
+
+
+def _fetch_yfinance(ticker):
+    """Fetch from Yahoo Finance for US/global stocks."""
+    import time
     for attempt in range(3):
         try:
             import yfinance as yf
-            df = yf.download(ticker.strip(), period="10y", auto_adjust=True, progress=False)
-            if df is None or df.empty:
-                time.sleep(3)
-                continue
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            df_out = df[["Close"]].reset_index()
-            df_out.columns = ["Date", "Close"]
-            df_out["Date"] = pd.to_datetime(df_out["Date"]).dt.tz_localize(None)
-            return df_out
+            df = yf.download(ticker, period="10y", auto_adjust=True, progress=False)
+            if df is not None and not df.empty:
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+                df_out = df[["Close"]].reset_index()
+                df_out.columns = ["Date", "Close"]
+                df_out["Date"] = pd.to_datetime(df_out["Date"]).dt.tz_localize(None)
+                return df_out
         except:
-            time.sleep(3)
+            time.sleep(5)
     return None
 
 @st.cache_data

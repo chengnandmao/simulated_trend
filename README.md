@@ -43,7 +43,7 @@ pip install streamlit plotly pandas numpy yfinance
 streamlit run app.py
 ```
 
-浏览器打开 `http://localhost:8501` 即可使用。
+浏览器打开 `http://localhost:8540` 即可使用。
 
 ---
 
